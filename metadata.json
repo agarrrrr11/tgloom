@@ -1,0 +1,6 @@
+{
+  "name": "Typeracer",
+  "description": "A speed typing Typeracer game with Singleplayer and Multiplayer modes to practice and test your keyboard typing speed.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
