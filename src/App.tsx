@@ -58,7 +58,7 @@ export default function App() {
 
   // User Profile
   const [playerName, setPlayerName] = useState(() => {
-    return localStorage.getItem("typeracer_name") || "Racer_" + Math.floor(Math.random() * 1000);
+    return localStorage.getItem("typeracer_name") || "Agar";
   });
   const [selectedVehicle, setSelectedVehicle] = useState<VehicleType>(() => {
     return (localStorage.getItem("typeracer_vehicle") as VehicleType) || "car";
@@ -97,6 +97,7 @@ export default function App() {
   const [mpStatusMessage, setMpStatusMessage] = useState("");
   const [isConnectingMp, setIsConnectingMp] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
+  const [mpDifficulty, setMpDifficulty] = useState<"easy" | "medium" | "hard">("medium");
 
   const spInputRef = useRef<HTMLInputElement>(null);
   const mpInputRef = useRef<HTMLInputElement>(null);
@@ -206,7 +207,7 @@ export default function App() {
       limit = 180;
     } else if (difficulty === "hard") {
       sentenceList = HARD_SENTENCES;
-      limit = 180;
+      limit = 150;
     }
 
     const randomSentence = sentenceList[Math.floor(Math.random() * sentenceList.length)];
@@ -314,6 +315,58 @@ export default function App() {
     }
   };
 
+  // Clear leaderboard scores
+  const clearLeaderboard = async () => {
+    setIsLoadingScores(true);
+    try {
+      const res = await fetch("/api/scores/clear", {
+        method: "POST"
+      });
+      if (res.ok) {
+        setLeaderboard([]);
+      }
+    } catch (err) {
+      console.error("Error clearing scores:", err);
+    } finally {
+      setIsLoadingScores(false);
+    }
+  };
+
+  // Auto-submit singleplayer score when finished and redirect to leaderboard
+  useEffect(() => {
+    if (spStatus === "finished" && !scoreSaved && !isScoreSaving && playerName.trim()) {
+      const autoSave = async () => {
+        setIsScoreSaving(true);
+        try {
+          const res = await fetch("/api/scores", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              name: difficulty === "medium" ? playerName : `${playerName} [${difficulty.toUpperCase()}]`,
+              wpm: spWpm,
+              accuracy: spAccuracy,
+              errors: spErrors,
+              vehicle: selectedVehicle,
+            }),
+          });
+          if (res.ok) {
+            setScoreSaved(true);
+            fetchLeaderboard();
+            // Automatically switch to leaderboard tab to show off
+            setTimeout(() => {
+              setActiveTab("leaderboard");
+            }, 1000);
+          }
+        } catch (err) {
+          console.error("Error auto-saving score:", err);
+        } finally {
+          setIsScoreSaving(false);
+        }
+      };
+      autoSave();
+    }
+  }, [spStatus, scoreSaved, isScoreSaving, playerName, spWpm, spAccuracy, spErrors, selectedVehicle, difficulty]);
+
   // --- Multiplayer Logic ---
 
   // Connect Server-Sent Events for real-time room synchronization
@@ -370,7 +423,7 @@ export default function App() {
       const res = await fetch("/api/multiplayer/room", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ playerName, vehicle: selectedVehicle }),
+        body: JSON.stringify({ playerName, vehicle: selectedVehicle, difficulty: mpDifficulty }),
       });
       if (res.ok) {
         const data = await res.json();
@@ -522,21 +575,23 @@ export default function App() {
   useEffect(() => {
     let interval: NodeJS.Timeout | null = null;
     if (mpRoom && mpRoom.status === "playing") {
+      const maxTime = mpRoom.difficulty === "easy" ? 180 : mpRoom.difficulty === "hard" ? 150 : 120;
       // Initialize immediately
       const initialElapsed = Math.floor((Date.now() - (mpRoom.startTime || Date.now())) / 1000);
-      setMpTimeLeft(Math.max(0, 180 - initialElapsed));
+      setMpTimeLeft(Math.max(0, maxTime - initialElapsed));
 
       interval = setInterval(() => {
         const elapsed = Math.floor((Date.now() - (mpRoom.startTime || Date.now())) / 1000);
-        setMpTimeLeft(Math.max(0, 180 - elapsed));
+        setMpTimeLeft(Math.max(0, maxTime - elapsed));
       }, 1000);
     } else {
-      setMpTimeLeft(180);
+      const maxTime = mpRoom?.difficulty === "easy" ? 180 : mpRoom?.difficulty === "hard" ? 150 : 120;
+      setMpTimeLeft(maxTime);
     }
     return () => {
       if (interval) clearInterval(interval);
     };
-  }, [mpRoom?.status, mpRoom?.startTime]);
+  }, [mpRoom?.status, mpRoom?.startTime, mpRoom?.difficulty]);
 
   // Synchronize audio countdown sounds for real-time multiplayer lobbies
   useEffect(() => {
@@ -1084,7 +1139,7 @@ export default function App() {
                           Race Failed
                         </h4>
                         <p className="text-rose-200 text-sm mt-1">
-                          You couldn't finish the sentence within the {spMaxTime === 90 ? "1.5-minute" : `${spMaxTime / 60}-minute`} time limit. Keep practicing to improve your speed!
+                          You couldn't finish the sentence within the {spMaxTime === 90 ? "1.5-minute" : spMaxTime === 150 ? "2.5-minute" : `${spMaxTime / 60}-minute`} time limit. Keep practicing to improve your speed!
                         </p>
                       </div>
 
@@ -1191,7 +1246,51 @@ export default function App() {
                       <span className="w-2.5 h-2.5 bg-emerald-500 rounded-full animate-ping"></span>
                       Create New Room
                     </h4>
-                    <p className="text-xs text-slate-500">Create a new room and get a code to invite your friends.</p>
+                    <p className="text-xs text-slate-500">Create a new room and choose a difficulty to invite your friends.</p>
+                    
+                    {/* Multiplayer Difficulty Selection */}
+                    <div className="space-y-2 pt-1">
+                      <p className="text-xs font-bold text-slate-700">Race Difficulty:</p>
+                      <div className="grid grid-cols-3 gap-2">
+                        <button
+                          onClick={() => setMpDifficulty("easy")}
+                          type="button"
+                          className={`py-2 text-xs font-bold rounded-xl border transition-all ${
+                            mpDifficulty === "easy"
+                              ? "bg-emerald-50 border-emerald-500 text-emerald-700 shadow-sm"
+                              : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100"
+                          }`}
+                          id="mp-diff-easy-btn"
+                        >
+                          Easy
+                        </button>
+                        <button
+                          onClick={() => setMpDifficulty("medium")}
+                          type="button"
+                          className={`py-2 text-xs font-bold rounded-xl border transition-all ${
+                            mpDifficulty === "medium"
+                              ? "bg-blue-50 border-blue-500 text-blue-700 shadow-sm"
+                              : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100"
+                          }`}
+                          id="mp-diff-medium-btn"
+                        >
+                          Medium
+                        </button>
+                        <button
+                          onClick={() => setMpDifficulty("hard")}
+                          type="button"
+                          className={`py-2 text-xs font-bold rounded-xl border transition-all ${
+                            mpDifficulty === "hard"
+                              ? "bg-rose-50 border-rose-500 text-rose-700 shadow-sm"
+                              : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100"
+                          }`}
+                          id="mp-diff-hard-btn"
+                        >
+                          Hard
+                        </button>
+                      </div>
+                    </div>
+
                     <button
                       onClick={createMpRoom}
                       disabled={isConnectingMp}
@@ -1244,7 +1343,20 @@ export default function App() {
                       <span className="w-2.5 h-2.5 bg-emerald-500 rounded-full animate-pulse"></span>
                       <h3 className="font-display font-bold text-lg text-slate-900">Multiplayer Game Room</h3>
                     </div>
-                    <p className="text-xs text-slate-500 font-mono">Connected players: {Object.keys(mpRoom.players).length}/5</p>
+                    <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 mt-1">
+                      <p className="text-xs text-slate-500 font-mono">Connected players: {Object.keys(mpRoom.players).length}/20</p>
+                      {mpRoom.difficulty && (
+                        <span className={`text-[10px] font-black font-mono px-2 py-0.5 rounded-full uppercase tracking-wider ${
+                          mpRoom.difficulty === "easy"
+                            ? "bg-emerald-100 text-emerald-800 border border-emerald-200"
+                            : mpRoom.difficulty === "medium"
+                            ? "bg-blue-100 text-blue-800 border border-blue-200"
+                            : "bg-rose-100 text-rose-800 border border-rose-200"
+                        }`}>
+                          {mpRoom.difficulty}
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   {/* Room share code */}
@@ -1420,7 +1532,7 @@ export default function App() {
                       {/* Timer Bar */}
                       <div className="space-y-1">
                         <div className="flex justify-between text-xs font-mono">
-                          <span className="text-slate-400 font-semibold uppercase tracking-wider text-[10px]">Hard Mode Time Limit</span>
+                          <span className="text-slate-400 font-semibold uppercase tracking-wider text-[10px]">{mpRoom.difficulty || "medium"} Mode Time Limit</span>
                           <span className={`font-bold ${mpTimeLeft < 30 ? "text-rose-500 animate-pulse" : mpTimeLeft < 90 ? "text-amber-500" : "text-blue-500"}`}>
                             {Math.floor(mpTimeLeft / 60)}:{(mpTimeLeft % 60).toString().padStart(2, "0")} remaining
                           </span>
@@ -1430,7 +1542,7 @@ export default function App() {
                             className={`h-full transition-all duration-1000 ${
                               mpTimeLeft < 30 ? "bg-rose-500 animate-pulse" : mpTimeLeft < 90 ? "bg-amber-500" : "bg-blue-600"
                             }`}
-                            style={{ width: `${(mpTimeLeft / 180) * 100}%` }}
+                            style={{ width: `${(mpTimeLeft / (mpRoom.difficulty === "easy" ? 180 : mpRoom.difficulty === "hard" ? 150 : 120)) * 100}%` }}
                           ></div>
                         </div>
                       </div>
@@ -1564,15 +1676,26 @@ export default function App() {
                 <p className="text-xs text-slate-500">Ranking of the fastest typists.</p>
               </div>
 
-              <button
-                onClick={fetchLeaderboard}
-                disabled={isLoadingScores}
-                className="px-4 py-2 border border-slate-200 hover:border-slate-300 hover:bg-slate-50 text-slate-600 font-bold text-xs rounded-xl transition-all flex items-center gap-1.5"
-                id="refresh-scores-btn"
-              >
-                <RefreshCw size={12} className={isLoadingScores ? "animate-spin" : ""} />
-                Refresh
-              </button>
+              <div className="flex gap-2">
+                <button
+                  onClick={clearLeaderboard}
+                  className="px-4 py-2 border border-rose-200 hover:border-rose-300 hover:bg-rose-50 text-rose-600 font-bold text-xs rounded-xl transition-all flex items-center gap-1.5"
+                  id="clear-scores-btn"
+                >
+                  <Trash2 size={12} />
+                  Leaderboard устгах
+                </button>
+
+                <button
+                  onClick={fetchLeaderboard}
+                  disabled={isLoadingScores}
+                  className="px-4 py-2 border border-slate-200 hover:border-slate-300 hover:bg-slate-50 text-slate-600 font-bold text-xs rounded-xl transition-all flex items-center gap-1.5"
+                  id="refresh-scores-btn"
+                >
+                  <RefreshCw size={12} className={isLoadingScores ? "animate-spin" : ""} />
+                  Refresh
+                </button>
+              </div>
             </div>
 
             {/* Scores list */}

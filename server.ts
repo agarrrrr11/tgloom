@@ -34,6 +34,7 @@ interface Room {
   countdownValue: number;
   startTime?: number;
   createdAt: number;
+  difficulty?: "easy" | "medium" | "hard";
 }
 
 // In-memory rooms with cleanup
@@ -57,6 +58,14 @@ function readScores(): Score[] {
     console.error("Error reading scores file:", err);
     return DEFAULT_SCORES;
   }
+}
+
+// Clear leaderboard on server startup to delete everything currently on it as requested
+try {
+  fs.writeFileSync(scoreFilePath, JSON.stringify([], null, 2));
+  console.log("Leaderboard scores cleared on startup.");
+} catch (err) {
+  console.error("Error clearing scores on startup:", err);
 }
 
 // Helper to write scores to file
@@ -104,18 +113,34 @@ function broadcastRoomUpdate(roomCode: string) {
   });
 }
 
-const ENGLISH_SENTENCES = [
-  "Success is not final, failure is not fatal: it is the courage to continue that counts.",
-  "The only way to do great work is to love what you do, and strive to be better every single day.",
-  "In the middle of every difficulty lies a wonderful opportunity to learn, adapt, and grow stronger.",
-  "Technology is best when it brings people together and makes our daily lives simpler and more meaningful.",
-  "Believe you can and you are halfway there, because mind power and determination are extremely strong.",
-  "Healthy body leads to a healthy mind, so make sure to exercise daily, eat well, and sleep enough.",
-  "Education is the most powerful weapon which you can use to change the world and inspire others.",
-  "Good friends are like stars, you do not always see them, but you always know they are there for you.",
-  "The beautiful thing about learning is that no one can take it away from you, so keep reading books.",
-  "Wisdom comes not from age, but from education, curiosity, and learning from your own past mistakes.",
-  "We are defined by our choices and actions, not by our circumstances, so always choose kindness first."
+const EASY_SENTENCES = [
+  "the quick brown fox jumps over the lazy dog",
+  "simple typing is fun and easy to learn daily",
+  "we can go for a walk in the beautiful green park",
+  "make sure to drink water and eat fresh fruits every day",
+  "always do your best and never give up on your dreams",
+  "the blue sky is clear and the warm sun is shining bright",
+  "learning a new skill can open many doors for your future",
+  "be kind to others and help them whenever you can"
+];
+
+const MEDIUM_SENTENCES = [
+  "Although the path to master-level typing requires immense discipline, consistent daily practice of at least fifteen minutes can yield a massive improvement in speed (WPM) and absolute precision.",
+  "Scientific studies indicate that cognitive muscle memory is enhanced significantly when players alternate between high-speed sprints and meticulous, error-free typing routines.",
+  "Whether you are a professional software engineer drafting code, or a digital novelist crafting stories, your typing speed is a direct conduit of your creative and intellectual thoughts.",
+  "Navigating through complex modern operating systems requires not only speed, but also a flawless familiarity with command-line arguments and nested directory paths.",
+  "An exceptional typing posture—sitting straight, keeping elbows at ninety degrees, and maintaining soft keystrokes—is essential to prevent fatigue over long coding sessions."
+];
+
+const HARD_SENTENCES = [
+  "According to the official RFC-7230 specification, HTTP/1.1 request headers must be parsed sequentially: 'GET /api/v1/auth?token=9x#F_2@qL' returned a success 'status: 200' with exactly 1,482ms of round-trip network latency!",
+  "The majestic, silver-furred mountain lynx jumped 10.5 meters across the canyon over the lazy, sleepy dog; however, the guard dog's ultra-swift reaction time registered at a precise 0.0034 seconds on the digital stopwatch!",
+  "Can you type this complex string of mathematical characters and keyboard shortcuts without making a single mistake? (1 + 2 * 3 / 4 - 5 ^ 6) & \"Ctrl+Shift+Esc\" - then immediately input 'Alpha_Bravo_99@gmail.com' with perfect precision!",
+  "In 1969, the historic Apollo 11 guidance computer possessed a mere 72KB of ROM (Read-Only Memory) to navigate through space; by comparison, standard desktop systems in 2026 require over 128GB of high-frequency RAM!",
+  "The massive international joint-venture (initially established in Tokyo, Japan with a capital of $9,876,543.21) merged key corporate assets—including 14 patents and experimental 3D rendering engines—under strict legal NDA guidelines.",
+  "To decipher advanced cryptography securely, engineers must compute standard hashing functions recursively: 'SHA-256(x) = y' where the hash y starts with six zeros '000000' and x contains uppercase letters A-Z, numbers, and basic symbols!",
+  "The custom high-precision automated robotic arm (Model: RX-900; serial number: #84,201-B) operates flawlessly at extreme atmospheric temperatures ranging from -40.5 to 125.0 degrees Celsius while assembling micro-circuitry!",
+  "Please execute the administrative shell command 'systemctl restart nginx.service' immediately after modifying the server block configuration files inside the '/etc/nginx/conf.d/' directory to apply all routing changes!"
 ];
 
 async function startServer() {
@@ -130,6 +155,12 @@ async function startServer() {
     // Sort descending by WPM
     const sortedScores = [...scores].sort((a, b) => b.wpm - a.wpm).slice(0, 10);
     res.json(sortedScores);
+  });
+
+  // API - Clear all scores
+  app.post("/api/scores/clear", (req, res) => {
+    writeScores([]);
+    res.json({ success: true, scores: [] });
   });
 
   // API - Save a score
@@ -161,10 +192,19 @@ async function startServer() {
 
   // API - Create multiplayer room
   app.post("/api/multiplayer/room", (req, res) => {
-    const { playerName, vehicle } = req.body;
+    const { playerName, vehicle, difficulty } = req.body;
     if (!playerName) {
       res.status(400).json({ error: "Player name is required." });
       return;
+    }
+
+    const diff: "easy" | "medium" | "hard" = (difficulty === "easy" || difficulty === "medium" || difficulty === "hard") ? difficulty : "medium";
+
+    let sentenceList = MEDIUM_SENTENCES;
+    if (diff === "easy") {
+      sentenceList = EASY_SENTENCES;
+    } else if (diff === "hard") {
+      sentenceList = HARD_SENTENCES;
     }
 
     // Generate room code (4 letters uppercase)
@@ -178,8 +218,8 @@ async function startServer() {
     } while (rooms[code]);
 
     // Choose random sentence
-    const textId = Math.floor(Math.random() * ENGLISH_SENTENCES.length);
-    const text = ENGLISH_SENTENCES[textId];
+    const textId = Math.floor(Math.random() * sentenceList.length);
+    const text = sentenceList[textId];
 
     const hostPlayerId = "player_" + Math.random().toString(36).substring(2, 9);
     const hostPlayer: Player = {
@@ -201,6 +241,7 @@ async function startServer() {
         [hostPlayerId]: hostPlayer,
       },
       status: "lobby",
+      difficulty: diff,
       countdownValue: 5,
       createdAt: Date.now(),
     };
@@ -227,8 +268,8 @@ async function startServer() {
       return;
     }
 
-    if (Object.keys(room.players).length >= 5) {
-      res.status(400).json({ error: "Room is full (maximum 5 players)." });
+    if (Object.keys(room.players).length >= 20) {
+      res.status(400).json({ error: "Room is full (maximum 20 players)." });
       return;
     }
 

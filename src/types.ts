@@ -29,6 +29,7 @@ export interface Room {
   countdownValue: number;
   startTime?: number;
   createdAt: number;
+  difficulty?: "easy" | "medium" | "hard";
 }
 
 export type VehicleType = "car" | "rocket" | "horse";
